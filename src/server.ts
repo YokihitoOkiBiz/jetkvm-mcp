@@ -5,7 +5,7 @@ import { z } from "zod";
 import { loadConfig } from "./config.js";
 import { JetKvmSession } from "./session.js";
 
-// 🔵 Intent: Expose only the requested KVM screen and minimal HID operations over one shared session.
+// SECURITY: MCPには画面取得と明示的に許可したHID操作だけを公開し、JetKVMの管理機能は公開しない。
 // FLOW: MCP handlerは検証済み引数をsessionへ委譲し、Playwrightや資格情報を公開APIへ漏らさない。
 export function createServer(session: JetKvmSession): McpServer {
   const server = new McpServer({ name: "jetkvm", version: "0.2.0" });
@@ -146,8 +146,7 @@ export function createServer(session: JetKvmSession): McpServer {
   return server;
 }
 
-// 🔵 Intent: Use stdio so a local MCP host can spawn the server without opening a network listener.
-// SECURITY: TCP listenerを持たず、起動したローカルMCPクライアントとのstdin/stdoutだけを制御面にする。
+// SECURITY: TCP listenerを開かず、起動元のローカルMCPクライアントとのstdin/stdoutだけを制御面にする。
 async function main(): Promise<void> {
   const session = new JetKvmSession(loadConfig());
   await session.start();

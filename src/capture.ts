@@ -22,7 +22,7 @@ interface DebugDependencies {
   log?: (message: string) => void;
 }
 
-// 🔵 Intent: Keep every generated image inside the explicitly configured screenshot directory.
+// SECURITY: MCPクライアントが指定する名前を検証し、生成画像を許可済みscreenshotsディレクトリ内に限定する。
 export function resolveOutputPath(
   screenshotDirectory: string,
   filename: string,
@@ -41,8 +41,8 @@ export function resolveOutputPath(
   return outputPath;
 }
 
-// 🔵 Intent: Extract the decoded WebRTC frame itself instead of capturing surrounding JetKVM UI.
-// JetKVM公式対応: WebRTCVideoが設定したvideo.srcObjectをそのままcanvasへ描画する。
+// WHY: JetKVM UI全体の画面キャプチャではなく、PC1から受信した映像frameだけを取得する。
+// JetKVM公式実装との対応: WebRTCVideoがsrcObjectを設定したvideoを、videoWidth/videoHeight寸法のcanvasへ描画する。
 export async function captureVideoFrame(page: Page, timeoutMs = 30_000): Promise<Buffer> {
   const video = page.locator("video").first();
   await video.waitFor({ state: "attached", timeout: timeoutMs });
@@ -61,7 +61,7 @@ export async function captureVideoFrame(page: Page, timeoutMs = 30_000): Promise
   );
 
   const base64 = await video.evaluate(element => {
-    // WHY: locator.screenshotではCSS表示サイズになるため、videoWidth/videoHeightでnative解像度を保持する。
+    // WHY: locator.screenshotはCSS上の表示寸法になるため、videoWidth/videoHeightを使って受信frameのpixel寸法を保持する。
     const videoElement = element as HTMLVideoElement;
     const canvas = document.createElement("canvas");
     canvas.width = videoElement.videoWidth;
@@ -75,8 +75,7 @@ export async function captureVideoFrame(page: Page, timeoutMs = 30_000): Promise
   return Buffer.from(base64, "base64");
 }
 
-// 🔵 Intent: Persist and print the requested SPA diagnostics before waiting for the WebRTC video.
-// FLOW: DOM状態を収集 → HTML保存 → full-page PNG保存 → stderrへ要約、の順で障害証跡を残す。
+// FLOW: WebRTC video待機前にDOM状態を収集し、HTML → full-page PNG → stderr要約の順で障害証跡を残す。
 export async function savePageDebug(
   page: Page,
   directory: string,

@@ -1,16 +1,18 @@
-# JetKVM Screenshot MCP Server
+# JetKVM MCP Server
 
-JetKVMの公式ローカルWeb UIをPlaywrightで開き、PC1のWebRTC映像取得と最小限のHID操作を提供するstdio MCP Serverです。
+JetKVMの公式ローカルWeb UIをPlaywrightで開き、接続先コンピューターの画面取得とHID入力をMCP Toolとして提供するstdioサーバーです。
+
+この文書では、JetKVMに接続されて操作を受けるコンピューターを「PC1」、MCP ServerとPlaywrightを実行するコンピューターを「PC2」と呼びます。HIDは、JetKVMがPC1へ送るマウス・キーボード入力を指します。
 
 ## 実装済み機能
 
-- PC1映像フレームのnative解像度PNG取得
+- PC1から受信した映像フレームと同じピクセル寸法でのPNG取得
 - 絶対マウス移動、クリック、ダブルクリック、スクロール
 - 単一キー、macOS向けhotkey、printable ASCII入力
-- 高確度なmacOSロック画面判定と、最大1回の安全なロック解除
+- 複数の画面特徴を必要とするmacOSロック画面判定と、最大1回に制限したロック解除試行
 - BrowserContext・WebRTC・HID DataChannelの常駐再利用
 - WebRTC切断時の1回限定再接続と、HTML/PNG診断保存
-- 出力先制限、path traversal拒否、資格情報のログ抑止
+- 出力先制限、ディレクトリ外を指すファイル名の拒否、資格情報のログ抑止
 
 ## 調査に基づく方式
 
@@ -27,7 +29,11 @@ JetKVMの公式ローカルWeb UIをPlaywrightで開き、PC1のWebRTC映像取�
 
 MCP Server起動時にPlaywright Chromium、BrowserContext、pageを各1つだけ作成し、JetKVMへ一度ログインしてWebRTC videoがreadyになるまで待機します。全Toolは同じpageとWebRTC/DataChannelセッションを共有し、同時呼び出しは順番に処理します。通常のTool呼び出しでブラウザ再起動や再ログインは行いません。
 
-入力はPlaywrightのPC2向け低レベル入力を直接使いません。絶対マウスとkeyboardはJetKVM公式UIが本番でも提供するE2E HID hookを使い、wheelはvideoへ登録された公式wheel listenerを使います。これにより公式UI内のHID RPC handshake、DataChannel選択、旧バージョン向けfallbackを再利用します。
+入力にはPlaywrightの `page.mouse` / `page.keyboard` を使いません。これらはPC2上のChromiumを操作するだけで、PC1へ届くことを保証できないためです。
+
+マウスとキーボードは、JetKVM公式Web UIがE2Eテスト用に公開している `window.__kvmTestHooks` を優先して呼び出します。hookが利用できない場合は、公式UIが `<video>` と `document` に登録したイベントlistenerへDOMイベントを送ります。スクロールは常に公式UIのvideo用wheel listenerを経由します。この設計により、独自のHIDパケットを実装せず、公式UI内のHID RPC handshake、DataChannel選択、旧バージョン向けfallbackを再利用します。
+
+`__kvmTestHooks` はJetKVMの安定した外部APIではありません。本実装は上記commitで実装を確認しているため、JetKVM更新後は入力系の互換性を再検証してください。
 
 主要コンポーネント:
 
@@ -35,7 +41,7 @@ MCP Server起動時にPlaywright Chromium、BrowserContext、pageを各1つだ�
 |---|---|---|
 | `server.ts` | MCP schemaとstdio lifecycle | Playwrightや資格情報をMCP境界へ露出させない |
 | `session.ts` | Browser/WebRTC常駐、直列化、再接続 | 競合を避け、全Toolで同一DataChannelを使う |
-| `capture.ts` | native video frame取得、障害診断 | JetKVM UI全体ではなくPC1映像だけを扱う |
+| `capture.ts` | 受信映像の元のピクセル寸法でframe取得、障害診断 | JetKVM UI全体ではなくPC1映像だけを扱う |
 | `input.ts` | 公式HID hook・wheel RPCへのdispatch | PC2ブラウザ操作ではなくPC1へ確実に届ける |
 | `keyboard.ts` | MCP key名、KeyboardEvent.code、USB HIDの対応 | キー変換と送信処理を分離する |
 | `unlock.ts` | OCR三値判定と最大1回の認証 | 誤判定時の通常アプリへの秘密入力を防ぐ |
@@ -45,9 +51,9 @@ Tool呼び出しのFLOW:
 ```text
 MCP client
   → Zod引数検証
-  → JetKvmSession operationQueue
+  → JetKvmSession内の直列実行キュー
   → WebRTC video健全性確認
-  → capture または公式HID/RPC経路
+  → 映像取得、または公式UIのHID/RPC経路
   → MCP response
 ```
 
@@ -94,7 +100,7 @@ npm start
 npx playwright install chromium
 ```
 
-`JETKVM_PC_PASSWORD` はPC1 macOSのロック解除専用です。Tool引数には渡さず、ローカルの `.env` だけで管理してください。`.env` はgitignore済みで、Gitへcommitしません。Hermes等の設定ファイルへ平文で複製せず、起動シェルから環境変数を継承する運用を推奨します。
+`JETKVM_PC_PASSWORD` はPC1 macOSのロック解除専用です。Tool引数には渡さず、PC2上のローカルな `.env` だけで管理してください。`.env` はgitignore済みですが、誤って別名で複製しないでください。Hermes等の設定ファイルへ平文で記載せず、起動シェルから環境変数を継承する運用を推奨します。
 
 ## PNG取得の直接検証
 
@@ -133,28 +139,30 @@ npm run screenshot -- current-screen.png
 
 | Tool | 引数 | 動作 |
 |---|---|---|
-| `take_screenshot` | `filename?: string` | native解像度PNGを保存・返却 |
+| `take_screenshot` | `filename?: string` | 受信映像と同じピクセル寸法のPNGを保存・返却 |
 | `move_mouse` | `x: int, y: int` | PC1映像座標へ絶対移動 |
 | `click` | `x, y, button?: left\|right\|middle` | 指定位置を1回クリック |
 | `double_click` | `x: int, y: int` | 左button down/upを2組送信 |
-| `scroll` | `dx: number, dy: number` | 公式wheel RPC経路でスクロール |
+| `scroll` | `dx: number, dy: number` | 公式UIのwheel listener経由でスクロールRPCを送信 |
 | `press_key` | `key: string` | 対応キーをdown/up |
 | `hotkey` | `keys: string[]` | 順にdown、逆順にup。`META`/`CMD`対応 |
 | `type_text` | `text: string` | printable ASCIIをUS配列として入力 |
 | `unlock_pc` | なし | 明確なロック画面だけ認証を最大1回試行 |
 | `ensure_unlocked` | なし | 解除済みなら無入力、lockedだけ共通解除処理 |
 
-スクリーンショットの書込み先はプロジェクト直下の `screenshots/` のみに制限され、path traversalを拒否します。
+スクリーンショットの書込み先は、サーバープロセスのカレントディレクトリ直下にある `screenshots/` のみに制限されます。`JETKVM_SCREENSHOT_DIR`を指定する場合も、正規化後にこの場所と一致する必要があります。`../`や絶対パスなど、このディレクトリ外を指すファイル名は拒否します。
 
 ## PC1ロック解除の安全仕様
 
-ロック状態はPC1映像をローカルのTesseract.js（WASM、英語・日本語データ同梱）で領域別OCRし、三値で判定します。画像をCloudへ送信しません。
+ロック状態はPC1映像をPC2上のTesseract.js（WASM、英語・日本語データ同梱）で領域別OCRし、`locked` / `unlocked` / `unknown` の三値で判定します。画像やOCR結果を外部サービスへ送信しません。
 
 OCR実装: https://github.com/naptha/tesseract.js
 
-- `locked`: 上部中央の時刻、日付、下部中央のパスワード案内をすべて確認
-- `unlocked`: ロック用パスワード案内がなく、macOSアプリのメニューバー語を3つ以上確認
+- `locked`: 所定領域で時刻、日付、パスワード案内の3種類をすべて確認
+- `unlocked`: パスワード案内がなく、画面上端で既知のmacOSメニューバー語を3種類以上確認
 - `unknown`: 上記の証拠が揃わない状態。パスワードもEnterも送信しない
+
+これはmacOSの状態をOS APIから取得する方式ではなく、画面上の文字配置に基づく保守的な判定です。表示言語、解像度、壁紙、macOSのUI変更によって `unknown` になる可能性があります。誤入力を避けるため、証拠不足時にロック解除を試みないことを優先します。
 
 `unlock_pc()` と `ensure_unlocked()` はMCP引数を取りません。資格情報は `JETKVM_PC_PASSWORD` からのみ読み、ログ、例外、MCP response、ファイル名へ含めません。資格情報入力は診断ログを出さない専用の内部HID経路を使います。1回のTool呼び出しにつきパスワード入力とEnterは最大1回で、自動リトライは行いません。判定用画像は `unlock-before.png`、`ensure-unlocked-before.png`、結果確認は `unlock-after.png` として `screenshots/` 内だけに保存します。
 

@@ -45,7 +45,7 @@ function upperCenter(item: ScreenTextObservation): boolean {
   return center > 0.3 && center < 0.7 && item.y < 0.38;
 }
 
-// 🔵 Intent: Require independent, positioned macOS lock landmarks; ambiguous images always remain unknown.
+// SECURITY: macOSロック画面に固有の複数要素と配置を要求し、証拠不足の画像は必ずunknownにする。
 export function classifyMacOsText(items: ScreenTextObservation[]): PcScreenState {
   const clock = items.some(item => /^\s*\d{1,2}:\d{2}\s*$/.test(item.text) && upperCenter(item));
   const date = items.some(item =>
@@ -68,7 +68,7 @@ export function classifyMacOsText(items: ScreenTextObservation[]): PcScreenState
   return "unknown";
 }
 
-// 🔵 Intent: Treat cropped OCR as corroborating evidence, never as a single permissive text match.
+// SECURITY: 領域別OCRは複数の証拠を組み合わせ、単独の部分一致だけではlockedと判定しない。
 export function classifyMacOsEvidence(evidence: MacOsOcrEvidence): PcScreenState {
   // SECURITY: パスワード欄らしき単独文字列ではlock扱いせず、時計・日付・promptの積集合を要求する。
   const clock = /\b\d{1,2}:\d{2}\b/.test(evidence.clock);
@@ -88,7 +88,7 @@ export function classifyMacOsEvidence(evidence: MacOsOcrEvidence): PcScreenState
 
 interface LanguagePackage { code: string; langPath: string; }
 
-// 🔵 Intent: Run OCR locally with packaged WASM and language data; no PC1 image leaves this Mac.
+// SECURITY: 同梱したWASMと言語データをPC2上で実行し、PC1画像を外部OCRサービスへ送らない。
 export async function classifyMacOsScreen(imagePath: string): Promise<PcScreenState> {
   let worker: Awaited<ReturnType<typeof createWorker>> | undefined;
   try {
@@ -163,13 +163,13 @@ export class PcUnlockService {
   }
 
   private async assess(page: Page, filename: string): Promise<{ state: PcScreenState; path: string }> {
-    // FLOW: native frame取得 → project配下へ保存 → ローカルOCR。判定前のPC入力は一切ない。
+    // FLOW: 受信映像frame取得 → screenshots配下へ保存 → PC2上でOCR。判定前のPC入力は一切ない。
     const png = await this.dependencies.capture(page);
     const imagePath = await this.dependencies.save(filename, png);
     return { state: await this.dependencies.classify(imagePath), path: imagePath };
   }
 
-  // 🔵 Intent: One service call can emit at most one password and one Enter, with no automatic retry.
+  // SECURITY: 1回のservice呼び出しで送信できるパスワードとEnterは各1回までとし、自動再試行しない。
   private async attemptOnce(page: Page, beforeScreenshot: string): Promise<UnlockResult> {
     const secret = this.pcPassword;
     if (!secret || !/^[\x20-\x7e]+$/.test(secret)) {

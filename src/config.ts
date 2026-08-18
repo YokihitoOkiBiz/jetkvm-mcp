@@ -7,7 +7,7 @@ export interface AppConfig {
   screenshotDirectory: string;
 }
 
-// 🔵 Intent: Require the local password at runtime so credentials never enter source control.
+// SECURITY: JetKVMのローカルパスワードは実行時の環境変数からのみ取得し、ソース管理対象に含めない。
 // SECURITY: JetKVMとPC1の資格情報は用途を分離し、PC1側はunlock Tool内部だけへ渡す。
 export function loadConfig(environment = process.env): AppConfig {
   const password = environment.JETKVM_PASSWORD;

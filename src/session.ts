@@ -109,7 +109,7 @@ export class JetKvmSession {
     });
   }
 
-  // 🔵 Intent: Start one browser/context/page and establish the single persistent JetKVM WebRTC session.
+  // FLOW: browser/context/pageを各1つ生成し、サーバー終了まで共有するJetKVM WebRTCセッションを確立する。
   async start(): Promise<void> {
     if (this.page) return;
     this.browser = await this.dependencies.launchBrowser();
@@ -123,7 +123,7 @@ export class JetKvmSession {
     }
   }
 
-  // 🔵 Intent: Close the persistent browser resources exactly once when the MCP server exits.
+  // FLOW: MCP Server終了時に共有page/context/browserを各1回だけcloseする。
   async close(): Promise<void> {
     if (this.closePromise) return this.closePromise;
     this.closePromise = (async () => {
@@ -150,7 +150,7 @@ export class JetKvmSession {
     return this.closePromise;
   }
 
-  // 🔵 Intent: Capture the native decoded video dimensions from the shared WebRTC session.
+  // FLOW: 共有WebRTC sessionのvideoWidth/videoHeightを使い、受信frameと同じpixel寸法で取得する。
   async takeScreenshot(filename?: string): Promise<{ png: Buffer; outputPath: string }> {
     return this.run(async page => {
       const outputPath = resolveOutputPath(
@@ -164,47 +164,47 @@ export class JetKvmSession {
     });
   }
 
-  // 🔵 Intent: Move the PC1 pointer in its native video coordinate system without clicking.
+  // FLOW: PC1映像のpixel座標を受け取り、buttonを押さずに絶対座標へpointerを移動する。
   async moveMouse(x: number, y: number): Promise<void> {
     return this.run(page => this.dependencies.input.moveMouse(page, x, y));
   }
 
-  // 🔵 Intent: Perform one requested button click through the shared JetKVM UI session.
+  // FLOW: 共有JetKVM UI sessionから、指定buttonのdown/upを1組送る。
   async click(x: number, y: number, button: MouseButton = "left"): Promise<void> {
     return this.run(page => this.dependencies.input.click(page, x, y, button));
   }
 
-  // 🔵 Intent: Perform exactly two left clicks through JetKVM's pointer event route.
+  // FLOW: JetKVMのpointer経路からleft buttonのdown/upを正確に2組送る。
   async doubleClick(x: number, y: number): Promise<void> {
     return this.run(page => this.dependencies.input.doubleClick(page, x, y));
   }
 
-  // 🔵 Intent: Send scroll deltas through JetKVM's existing wheel handler.
+  // FLOW: dx/dyをJetKVM公式UIのwheel handlerへ渡し、PC1へscroll RPCを送る。
   async scroll(dx: number, dy: number): Promise<void> {
     return this.run(page => this.dependencies.input.scroll(page, dx, dy));
   }
 
-  // 🔵 Intent: Press and release one supported key through the official UI keyboard handler.
+  // FLOW: 対応するキー1つについてdown/upを公式UIのkeyboard経路へ送る。
   async pressKey(key: string): Promise<void> {
     return this.run(page => this.dependencies.input.pressKey(page, key));
   }
 
-  // 🔵 Intent: Send a macOS-compatible modifier combination while preventing stuck modifiers.
+  // FLOW: modifierを含むキーを指定順に押し、逆順に離してキーの取り残しを防ぐ。
   async hotkey(keys: string[]): Promise<void> {
     return this.run(page => this.dependencies.input.hotkey(page, keys));
   }
 
-  // 🔵 Intent: Type printable ASCII through the official UI keyboard event route.
+  // FLOW: printable ASCIIをUS配列のキーイベント列へ変換し、公式UIのkeyboard経路へ送る。
   async typeText(text: string): Promise<void> {
     return this.run(page => this.dependencies.input.typeText(page, text));
   }
 
-  // 🔵 Intent: Keep lock assessment and the single permitted authentication attempt atomic in the session queue.
+  // SECURITY: ロック判定から最大1回の認証試行までを実行キュー内で連続処理し、途中への別Tool割込みを防ぐ。
   async unlockPc(): Promise<UnlockResult> {
     return this.run(page => this.unlockService.unlock(page));
   }
 
-  // 🔵 Intent: Refuse all input unless the tri-state classifier positively identifies the lock screen.
+  // SECURITY: 三値判定がlockedを明示した場合だけ入力し、unlocked/unknownでは入力を行わない。
   async ensureUnlocked(): Promise<UnlockResult> {
     return this.run(page => this.unlockService.ensureUnlocked(page));
   }
@@ -221,7 +221,7 @@ export class JetKvmSession {
     }
 
     const passwordInput = page.locator('input[name="password"]');
-    // JetKVM公式対応: login-local UIが描画するpassword formか、認証済みKVM videoのどちらかを待つ。
+    // JetKVM公式実装との対応: login-local UIのpassword formか、認証後のKVM videoのどちらかが現れるまで待つ。
     await page.waitForFunction(
       () =>
         document.querySelector('input[name="password"]') !== null ||

@@ -1,7 +1,7 @@
 import { loadConfig } from "./config.js";
 import { JetKvmSession } from "./session.js";
 
-// 🔵 Intent: Provide a direct verification command that exercises the same capture path as the MCP tool.
+// WHY: MCPクライアントなしでも、take_screenshotと同じ映像取得経路をコマンドラインから検証できるようにする。
 async function main(): Promise<void> {
   const config = loadConfig();
   const session = new JetKvmSession(config);

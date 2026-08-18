@@ -39,7 +39,7 @@ const namedHidUsages: Record<string, number> = {
   ShiftRight: 0xe5, AltRight: 0xe6, MetaRight: 0xe7,
 };
 
-// 🔵 Intent: Normalize MCP-friendly key names to JetKVM browser codes.
+// FLOW: MCPで受け取るキー名を、JetKVM公式UIが解釈するKeyboardEvent.codeへ正規化する。
 // WHY: MCP利用者向けのMETA/CMD等と、公式UIが解釈するKeyboardEvent.codeを境界で統一する。
 export function normalizeKey(key: string): string {
   const alias = aliases[key.toUpperCase()];
@@ -53,8 +53,7 @@ export function normalizeKey(key: string): string {
   throw new Error(`Unsupported key: ${key}`);
 }
 
-// 🔵 Intent: Match JetKVM's official keyboard mapping with USB HID usage IDs.
-// JetKVM公式対応: Web UIのkeyboardMappings.tsと同じUSB HID Usage値を使用する。
+// JetKVM公式実装との対応: Web UIのkeyboardMappings.tsと同じUSB HID Usage IDを返す。
 export function hidUsageForCode(code: string): number {
   if (/^Key[A-Z]$/.test(code)) return 0x04 + code.charCodeAt(3) - 65;
   if (/^Digit[1-9]$/.test(code)) return 0x1e + Number(code.at(-1)) - 1;
@@ -66,7 +65,7 @@ export function hidUsageForCode(code: string): number {
   return usage;
 }
 
-// 🔵 Intent: Limit text input to printable ASCII on a US USB keyboard layout.
+// SECURITY: 文字入力は変換が一意なUS配列のprintable ASCIIだけに限定し、IME依存の曖昧な入力を拒否する。
 export function textToKeyboardEvents(text: string): TextKeyboardEvent[] {
   if (!/^[\x20-\x7e]*$/.test(text)) throw new Error("type_text currently supports printable ASCII only");
   const shiftedDigits = ")!@#$%^&*(";

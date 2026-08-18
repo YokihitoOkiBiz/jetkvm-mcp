@@ -78,8 +78,8 @@ interface HotkeyDiagnostics {
 }
 
 async function dispatch(page: Page, action: BrowserAction): Promise<MoveDiagnostics | KeyDiagnostics | TextDiagnostics | ScrollDiagnostics | HotkeyDiagnostics | undefined> {
-  // JetKVM公式対応: __kvmTestHooksは公式UI自身のuseHidRpc/useMouseへ接続された本番E2E入口。
-  // WHY: page.mouse/page.keyboardではPC2上のChromiumしか操作できないため、公式HID経路を再利用する。
+  // JetKVM公式実装との対応: __kvmTestHooksは公式UIのE2Eテスト用入口で、useHidRpc/useMouseと同じ送信処理へ接続される。
+  // WHY: page.mouse/page.keyboardはPC2上のChromiumを操作するAPIであり、PC1へのHID送信を保証しないため使わない。
   return page.evaluate(async currentAction => {
     const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
     const dispatchKey = (type: "keydown" | "keyup", code: string, flags = {}) => {
@@ -134,7 +134,7 @@ async function dispatch(page: Page, action: BrowserAction): Promise<MoveDiagnost
       ).__kvmTestHooks;
       const x = Math.round((currentAction.x / Math.max(1, point.video.videoWidth - 1)) * 32767);
       const y = Math.round((currentAction.y / Math.max(1, point.video.videoHeight - 1)) * 32767);
-      // JetKVM公式対応: PC1映像pixel座標をabsolute USB HIDの0..32767へ変換する。
+      // JetKVM公式実装との対応: 公式useMouseと同様に、PC1映像のpixel座標をabsolute USB HIDの0..32767へ変換する。
       const diagnostics = (route: MoveDiagnostics["route"]): MoveDiagnostics => ({
         route,
         video: {
@@ -219,7 +219,7 @@ async function dispatch(page: Page, action: BrowserAction): Promise<MoveDiagnost
       return {
         route: "official-video-wheel-rpc",
         input: { dx: currentAction.dx, dy: currentAction.dy },
-        // JetKVM's default direction sends vertical wheel with the opposite sign.
+        // JetKVM公式UIの既定動作では、DOMのdeltaYとPC1へ送るvertical wheel値の符号が反転する。
         normalizedWheel: { x: normalize(currentAction.dx), y: -normalize(currentAction.dy) },
         eventSent: true,
         hidReady: hooks?.isHidRpcReady?.() ?? false,
@@ -414,19 +414,19 @@ async function dispatch(page: Page, action: BrowserAction): Promise<MoveDiagnost
 }
 
 export class BrowserInputDriver implements InputDriver {
-  // 🔵 Intent: Prefer JetKVM's official E2E HID hook, with its video mouse listener as fallback.
+  // FLOW: 公式E2E HID hookを優先し、利用できない場合だけ公式video listenerへfallbackする。
   async moveMouse(page: Page, x: number, y: number): Promise<void> {
     const diagnostics = await dispatch(page, { kind: "move", x, y });
     console.error(`[JetKVM HID move] ${JSON.stringify(diagnostics)}`);
   }
 
-  // 🔵 Intent: Reuse JetKVM pointer listeners so button transitions use its reliable HID path.
+  // WHY: button down/upを公式経路へ渡し、JetKVM側のreliable HID送信処理を再利用する。
   async click(page: Page, x: number, y: number, button: MouseButton): Promise<void> {
     const diagnostics = await dispatch(page, { kind: "click", x, y, button, count: 1 });
     console.error(`[JetKVM HID click] ${JSON.stringify({ button, count: 1, ...diagnostics })}`);
   }
 
-  // 🔵 Intent: Emit two left-button transitions without exposing a separate low-level HID protocol.
+  // FLOW: low-level HID protocolを公開せず、left buttonのdown/upを正確に2組送る。
   async doubleClick(page: Page, x: number, y: number): Promise<void> {
     const diagnostics = await dispatch(page, { kind: "click", x, y, button: "left", count: 2 });
     console.error(`[JetKVM HID double-click] ${JSON.stringify({
@@ -438,20 +438,20 @@ export class BrowserInputDriver implements InputDriver {
     })}`);
   }
 
-  // 🔵 Intent: Reuse JetKVM's wheel listener and its configured direction/throttling behavior.
+  // WHY: 公式wheel listenerを使い、JetKVM UIで設定された方向変換と送信制御をそのまま適用する。
   async scroll(page: Page, dx: number, dy: number): Promise<void> {
     const diagnostics = await dispatch(page, { kind: "scroll", dx, dy });
     console.error(`[JetKVM RPC scroll] ${JSON.stringify(diagnostics)}`);
   }
 
-  // 🔵 Intent: Send one named key through JetKVM's official production E2E HID hook.
+  // FLOW: MCPのキー名をKeyboardEvent.codeとUSB HID Usageへ変換し、公式E2E HID hookへ送る。
   async pressKey(page: Page, key: string): Promise<void> {
     const code = normalizeKey(key);
     const diagnostics = await dispatch(page, { kind: "keypress", code, hidUsage: hidUsageForCode(code) });
     console.error(`[JetKVM HID key] ${JSON.stringify(diagnostics)}`);
   }
 
-  // 🔵 Intent: Hold modifiers in order and release in reverse so macOS META/CMD combinations are correct.
+  // WHY: modifierの取り残しを避けるため、指定順に押し、逆順に離す。
   async hotkey(page: Page, keys: string[]): Promise<void> {
     if (keys.length < 2) throw new Error("hotkey requires at least two keys");
     const mapped = keys.map(key => {
@@ -462,13 +462,13 @@ export class BrowserInputDriver implements InputDriver {
     console.error(`[JetKVM HID hotkey] ${JSON.stringify(diagnostics)}`);
   }
 
-  // 🔵 Intent: Type printable ASCII through JetKVM's official E2E HID hook; direct IME input remains excluded.
+  // FLOW: printable ASCIIをUS配列のキー列へ変換して公式E2E HID hookへ送る。IMEへの直接入力は対象外。
   async typeText(page: Page, text: string): Promise<void> {
     const diagnostics = await this.dispatchText(page, text);
     console.error(`[JetKVM HID text] ${JSON.stringify(diagnostics)}`);
   }
 
-  // 🔵 Intent: Reuse the same HID path for credentials without logging content, length, or diagnostics.
+  // SECURITY: 通常文字入力と同じHID経路を使うが、資格情報の内容・長さ・診断結果をログへ出さない。
   // SECURITY: unlock資格情報専用。通常typeTextと違い、成功時も診断オブジェクトを出力しない。
   async typeSecretText(page: Page, text: string): Promise<void> {
     await this.dispatchText(page, text);
