@@ -37,4 +37,17 @@ describe("structureScreenVision", () => {
     expect(result.clickableCandidates).toEqual([]);
     expect(result.confidence).toBe(0);
   });
+
+  it("does not expose isolated OCR glyphs as clickable candidates", () => {
+    const result = structureScreenVision([
+      word("Finder", 25, 15),
+      word("File", 100, 15),
+      word("ー", 800, 600, 95),
+      word("岩", 900, 650, 95),
+      word("Search", 900, 120, 90),
+    ], 1920, 1080);
+    expect(result.clickableCandidates.map(candidate => candidate.label)).toContain("Search");
+    expect(result.clickableCandidates.map(candidate => candidate.label)).not.toContain("ー");
+    expect(result.clickableCandidates.map(candidate => candidate.label)).not.toContain("岩");
+  });
 });

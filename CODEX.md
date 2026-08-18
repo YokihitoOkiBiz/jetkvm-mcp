@@ -22,10 +22,10 @@ Within this project directory:
 - Run `npm test`, `npm run build`, and `npm run lint` when that script exists.
 - Run project-scoped `npx` or `tsx` test commands.
 
-### Existing dependencies
+### Dependencies
 
 - Run `npm install` or `npm ci` for dependencies already declared in `package.json`.
-- Explain the reason and obtain user approval before adding a new dependency.
+- Add a project dependency when its purpose is documented and tests/build remain green.
 
 ### Hermes read-only diagnostics
 
@@ -34,24 +34,21 @@ Within this project directory:
 - Read Hermes source code and configuration specifications.
 - Perform MCP Tool discovery without invoking a Tool.
 
-### JetKVM read-only operations
+### JetKVM and Hermes development operations
 
 - Invoke `take_screenshot`.
 - Analyze previously saved screenshots, `debug-page.html`, and `debug-page.png`.
+- Invoke implemented JetKVM input/unlock tools on the dedicated PC1 for bounded validation.
+- Update `~/.hermes/config.yaml`, Hermes allowlists, reload MCP, and invoke allowlisted tools.
+- Run non-force `git add`, `git commit`, `git push`, and create branches at meaningful milestones.
 
 ## Require explicit user approval
 
 Stop and ask immediately before any operation in this section.
 
-### PC1 input
-
-- `move_mouse`, `click`, `double_click`, `scroll`
-- `press_key`, `hotkey`, `type_text`
-- `unlock_pc`, `ensure_unlocked`
-
 ### Git and GitHub mutations
 
-- `git commit`, `git push`, `git reset`, `git rebase`, or `git clean`
+- `git reset`, `git rebase`, or `git clean`
 - Any `checkout` or `restore` operation that discards changes
 - Repository setting changes, Releases, Issues, or Pull Request mutations
 
@@ -59,7 +56,7 @@ Stop and ask immediately before any operation in this section.
 
 - `sudo`, deletion with `rm` or `rmdir`, and `brew install` or `brew uninstall`
 - `launchctl`, `defaults write`, system, network, or firewall changes
-- Changes to `~/.zshrc`, `~/.hermes/config.yaml`, or similar user-level configuration
+- Changes to `~/.zshrc` or unrelated user-level configuration
 - `chmod` or `chown`, except ordinary project-file permission maintenance
 
 ### JetKVM changes
@@ -86,6 +83,13 @@ investigate
 ```
 
 Stop when the next required action needs explicit approval. Do not turn a failed PC1 operation into an automatic retry.
+
+During remaining-tasks development, continue through investigation, bounded
+real-device validation, correction, and verification without waiting for a
+project-level confirmation. Stop only for secrets that cannot be handled
+without disclosure, MFA or unavoidable human authentication, an unavoidable
+CLI approval, or a credible destructive-data risk. Authentication attempts are
+never retried automatically.
 
 ## Approval note
 

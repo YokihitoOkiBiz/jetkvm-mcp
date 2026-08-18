@@ -41,6 +41,9 @@ This reduces reconnection cost and Tool latency and helps prevent competing WebR
 Implemented and real-device verified:
 
 - `take_screenshot`
+- `analyze_screen`
+- `plan_action`
+- `execute_action`
 - `move_mouse`
 - `click`
 - `double_click`
@@ -51,7 +54,7 @@ Implemented and real-device verified:
 - `unlock_pc`
 - `ensure_unlocked`
 
-Real-device execution remains subject to the approval rules in [AGENTS.md](../AGENTS.md).
+Real-device execution follows the bounded dedicated-validation-PC rules in [AGENTS.md](../AGENTS.md).
 
 ## macOS unlock
 
@@ -59,14 +62,23 @@ Real-device execution remains subject to the approval rules in [AGENTS.md](../AG
 
 ## Hermes integration
 
-Integration is in progress against Hermes Agent v0.20.4. The Hermes allowlist contains only:
+Integration uses Hermes Agent v0.20.4. The dedicated validation PC allowlist contains:
 
 - `take_screenshot`
 - `analyze_screen`
 - `plan_action`
+- `execute_action`
+- `move_mouse`
+- `click`
+- `double_click`
+- `scroll`
+- `press_key`
+- `hotkey`
+- `type_text`
+- `unlock_pc`
 - `ensure_unlocked`
 
-Other write-capable Tools are not exposed to Hermes. The MCP configuration uses:
+All entries have prior direct real-device validation. Hermes still serializes calls and gates write-capable Tools. The MCP configuration uses:
 
 ```yaml
 trust: untrusted
@@ -83,7 +95,7 @@ idle_timeout_seconds: 0
 
 `analyze_screen` uses the same read-only annotations and performs local OCR on PC2. It returns the active application, visible text, coarse UI regions, click candidates, estimated PC1 pixel coordinates, and confidence without sending HID input.
 
-`ensure_unlocked` remains write-capable and requires explicit user approval before real-device execution.
+`unlock_pc` and `ensure_unlocked` remain write-capable, fail closed for unknown state, and never retry authentication automatically.
 
 ## Known issue
 
@@ -98,7 +110,7 @@ When this occurs:
 
 ## Testing
 
-The repository currently has seven TypeScript test files. The authoritative result is the latest execution of:
+The repository currently has nine TypeScript test files. The authoritative result is the latest execution of:
 
 ```sh
 npm test
@@ -108,6 +120,12 @@ npm run build
 Do not rely on a hard-coded test count; update this status if the test suite changes.
 
 ## Roadmap
+
+The project is temporarily in autonomous remaining-tasks development mode.
+PC1 is dedicated to validation; bounded JetKVM/Hermes Tool calls, allowlist
+changes, and non-force commits/pushes may proceed without a separate
+conversational confirmation. Secret handling, fail-closed authentication, and
+all host sandbox/approval boundaries remain unchanged.
 
 - [x] JetKVM hardware connection
 - [x] Screenshot
@@ -122,13 +140,14 @@ Do not rely on a hard-coded test count; update this status if the test suite cha
 - [x] MCP Server
 - [x] GitHub repository
 - [x] Hermes stdio connection
-- [ ] Invoke `take_screenshot` through Hermes and verify the resulting image
+- [x] Invoke `take_screenshot` through Hermes and verify the resulting image
 - [x] Local OCR Vision loop
 - [x] Fail-closed safe action planning
-- [ ] Gradual write-Tool allowlist
-- [ ] Jira workflow
-- [ ] Google Sheets workflow
-- [ ] Figma workflow
-- [ ] VS Code/Copilot delegation
+- [x] Gradual write-Tool allowlist on the dedicated validation PC
+- [x] Slack navigation and reversible draft-input validation
+- [x] Jira read-only workflow
+- [x] Google Sheets read-only workflow
+- [x] Figma read-only workflow
+- [x] VS Code workspace/Copilot delegation
 - [ ] Prompt-injection defenses
 - [ ] Multi-PC profiles

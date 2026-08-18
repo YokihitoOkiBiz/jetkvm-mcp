@@ -10,6 +10,8 @@ JetKVMの公式ローカルWeb UIをPlaywrightで開き、接続先コンピュ�
 - 絶対マウス移動、クリック、ダブルクリック、スクロール
 - 単一キー、macOS向けhotkey、printable ASCII入力
 - 複数の画面特徴を必要とするmacOSロック画面判定と、最大1回に制限したロック解除試行
+- PC2内で完結するOCR Vision解析と、候補座標・confidenceを含む画面構造化
+- risk上限、直列入力、before/after画像差分を一体化したSafe Action Planning
 - BrowserContext・WebRTC・HID DataChannelの常駐再利用
 - WebRTC切断時の1回限定再接続と、HTML/PNG診断保存
 - 出力先制限、ディレクトリ外を指すファイル名の拒否、資格情報のログ抑止
@@ -45,6 +47,8 @@ MCP Server起動時にPlaywright Chromium、BrowserContext、pageを各1つだ�
 | `input.ts` | 公式HID hook・wheel RPCへのdispatch | PC2ブラウザ操作ではなくPC1へ確実に届ける |
 | `keyboard.ts` | MCP key名、KeyboardEvent.code、USB HIDの対応 | キー変換と送信処理を分離する |
 | `unlock.ts` | OCR三値判定と最大1回の認証 | 誤判定時の通常アプリへの秘密入力を防ぐ |
+| `vision.ts` | ローカルOCR、画面領域、操作候補の抽出 | 画像を外部へ送らず、低confidence時は候補を返さない |
+| `planner.ts` | 操作候補、期待結果、riskの構造化 | 入力前に対象と許容riskを明示する |
 
 Tool呼び出しのFLOW:
 
@@ -140,13 +144,16 @@ npm run screenshot -- current-screen.png
 | Tool | 引数 | 動作 |
 |---|---|---|
 | `take_screenshot` | `filename?: string` | 受信映像と同じピクセル寸法のPNGを保存・返却 |
+| `analyze_screen` | `filename?: string` | ローカルOCRでactive application、visible text、主要領域、操作候補、confidenceを返す |
+| `plan_action` | action、target、expected result、各action固有引数 | 最新画面を解析し、候補座標とriskを返す。PC1入力は行わない |
+| `execute_action` | plan用引数、`approvedRisk`、`filenamePrefix?` | 計画、risk gate、1操作、before/after差分確認を直列実行 |
 | `move_mouse` | `x: int, y: int` | PC1映像座標へ絶対移動 |
 | `click` | `x, y, button?: left\|right\|middle` | 指定位置を1回クリック |
 | `double_click` | `x: int, y: int` | 左button down/upを2組送信 |
 | `scroll` | `dx: number, dy: number` | 公式UIのwheel listener経由でスクロールRPCを送信 |
 | `press_key` | `key: string` | 対応キーをdown/up |
 | `hotkey` | `keys: string[]` | 順にdown、逆順にup。`META`/`CMD`対応 |
-| `type_text` | `text: string` | printable ASCIIをUS配列として入力 |
+| `type_text` | `text: string` | macOSのABC入力ソースでprintable ASCIIをUS配列として入力 |
 | `unlock_pc` | なし | 明確なロック画面だけ認証を最大1回試行 |
 | `ensure_unlocked` | なし | 解除済みなら無入力、lockedだけ共通解除処理 |
 
@@ -194,12 +201,12 @@ mcp_servers:
     idle_timeout_seconds: 0
     supports_parallel_tool_calls: false
     tools:
-      include: [take_screenshot, analyze_screen, plan_action, ensure_unlocked]
+      include: [take_screenshot, analyze_screen, plan_action, execute_action, move_mouse, click, double_click, scroll, press_key, hotkey, type_text, unlock_pc, ensure_unlocked]
       resources: false
       prompts: false
 ```
 
-`tools.include` はHermesが登録するToolのallowlistです。この設定でHermesに見えるToolは次の4つだけです。
+`tools.include` はHermesが登録するToolのallowlistです。この例は専用検証機で実機確認済みのToolを含みます。一般環境ではread-only Toolから開始し、必要なwrite Toolだけへ絞ってください。
 
 `trust: untrusted` はwrite-capableと判定されたToolにHermesの承認を要求するfail-closed設定です。`idle_timeout_seconds: 0` はHermesによるstdio subprocessのidle再起動を無効化し、JetKVM WebRTC sessionを1つだけ常駐させます。
 
@@ -208,9 +215,18 @@ mcp_servers:
 | `take_screenshot` | `mcp__jetkvm__take_screenshot` | 登録・呼出し可能であることを確認対象とする |
 | `analyze_screen` | `mcp__jetkvm__analyze_screen` | ローカルOCRで画面状態と操作候補を構造化。PC1入力なし |
 | `plan_action` | `mcp__jetkvm__plan_action` | 最新画面から対象座標・期待結果・riskを生成。PC1入力なし |
-| `ensure_unlocked` | `mcp__jetkvm__ensure_unlocked` | 登録のみ。明示的な許可なしに実行しない |
+| `execute_action` | `mcp__jetkvm__execute_action` | 計画・risk承認・入力・before/after差分確認を1つの直列処理で実行 |
+| `move_mouse` | `mcp__jetkvm__move_mouse` | PC1映像座標へpointerを移動。クリックなし |
+| `click` | `mcp__jetkvm__click` | Visionで確認したPC1映像座標を1回クリック |
+| `double_click` | `mcp__jetkvm__double_click` | 確認済み座標で左ダブルクリック |
+| `scroll` | `mcp__jetkvm__scroll` | 公式wheel RPC経路でスクロール |
+| `press_key` | `mcp__jetkvm__press_key` | 対応キーのdown/upを1組送信 |
+| `hotkey` | `mcp__jetkvm__hotkey` | modifierを含むキー列を順序保証して送信 |
+| `type_text` | `mcp__jetkvm__type_text` | ABC入力ソース時にprintable ASCIIを公式keypress経路で入力 |
+| `unlock_pc` | `mcp__jetkvm__unlock_pc` | 高確度のmacOSロック画面で認証を最大1回試行 |
+| `ensure_unlocked` | `mcp__jetkvm__ensure_unlocked` | 解除済みなら無入力、locked時だけ最大1回認証 |
 
-`move_mouse`、`click`、`double_click`、`scroll`、`press_key`、`hotkey`、`type_text`、`unlock_pc` はserver自体には実装されていますが、このHermes設定では登録されません。`supports_parallel_tool_calls: false` により、共有WebRTC sessionを使うToolがHermesから並行実行されることも防ぎます。
+PC1は本プロジェクト専用の検証機として扱い、上記ToolをHermesへ登録します。`trust: untrusted` の実行ゲートと `supports_parallel_tool_calls: false` を維持し、共有WebRTC sessionへの並行入力を防ぎます。認証Toolは1 callにつき最大1試行で、自動retryしません。
 
 実パスへ置換後、プロジェクトrootからHermesを起動します。
 
@@ -246,6 +262,15 @@ npm test
 npm run build
 ```
 
+## 業務アプリ検証と運用上の前提
+
+専用検証機では、Hermes経由のスクリーンショット、ローカルVision、risk gate付き入力、Slackの下書き入力と消去、Jira・Google Sheets・Figmaのread-only表示、VS Code workspaceとCopilot Chatの応答確認まで実施しています。業務データの削除・送信・更新は検証対象にしていません。
+
+- 社内Jira等へ接続する前に、PC1のGlobalProtectが接続済みであることを確認します。MFAや資格情報入力が必要な場合は人間へ引き継ぎます。
+- `type_text` は文字列をUSB HID key usageへ変換するため、PC1の現在の入力ソースに従います。ASCIIを確実に入力する前にmacOSの入力ソースを `ABC` にしてください。日本語IMEへの直接入力は対象外です。
+- Google Sheetsの実機確認は保護された業務Sheetのread-only表示までです。明示された安全なテストセルがない限り編集しません。
+- VS CodeはDockの右クリックメニューから `workspace` を選択し、対象workspaceを明示してからCopilotへ委譲します。
+
 ## ロードマップ
 
 今後の候補:
@@ -255,6 +280,8 @@ npm run build
 - 入力Toolごとの構造化監査イベント（秘密情報を含めない）
 - WebRTC/DataChannelの状態を入力なしで確認するread-only health Tool
 - Hermes Agent向けの秘密情報を設定ファイルへ直書きしない起動wrapper
+- 画面内の命令を信頼できないデータとして扱うPrompt Injection対策
+- 複数JetKVMを安全に分離するPC profile
 
 明示的な非目標:
 
@@ -290,3 +317,7 @@ npm run build
 - 2026-08-18 STEP 7再試行: 同一WebRTCセッションで `take_screenshot` 2回、`hotkey(["SHIFT","TAB"])` 1回を実行。
 - 公式 `sendKeypress` E2E HID hookからShiftLeft down (`0xe1`)、Tab down (`0x2b`)、Tab up、ShiftLeft upの順に送信。HID ready、RPC DataChannel open、WebRTC connectedを確認。
 - PC1は壁紙のみの表示からロック画面表示へ変化。その他の入力Toolと追加実機入力は0回。
+- 2026-08-19統合検証: Hermesから `take_screenshot` とrisk gate付き `execute_action` を呼び出し、同一WebRTC sessionの維持とbefore/after差分確認を実証。
+- ローカルVisionはFinderをactive applicationとして識別し、壁紙上の低confidenceな単独文字をclick候補から除外。改善したmacOS lock判定で `ensure_unlocked` を1回だけ実行し、再試行なしで解除を確認。
+- SlackはABC入力ソースで安全な下書きを入力後に消去し、送信操作は未実施。VPN接続後のJira、保護されたGoogle Sheets、Figmaはread-only表示を確認。
+- VS CodeはDockの右クリックメニューから `workspace` を選択して開き、Copilot Chatへファイル変更を禁止した確認文だけを送って応答を確認。

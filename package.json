@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Read-only JetKVM screenshot MCP server using the official local Web UI",
+  "description": "JetKVM MCP server using the official local Web UI, persistent WebRTC, HID, and local vision",
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "vitest run",
@@ -15,11 +15,13 @@
     "@tesseract.js-data/eng": "^1.0.0",
     "@tesseract.js-data/jpn": "^1.0.0",
     "playwright": "^1.55.0",
+    "pngjs": "^7.0.0",
     "tesseract.js": "^7.0.0",
     "zod": "^3.25.76"
   },
   "devDependencies": {
     "@types/node": "^24.3.0",
+    "@types/pngjs": "^6.0.5",
     "tsx": "^4.20.5",
     "typescript": "^5.9.2",
     "vitest": "^3.2.4"

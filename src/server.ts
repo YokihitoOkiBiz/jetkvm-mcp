@@ -95,6 +95,31 @@ export function createServer(session: JetKvmSession): McpServer {
   );
 
   server.registerTool(
+    "execute_action",
+    {
+      description: "Plan, risk-gate, execute, and verify one PC1 action using before/after screenshots. Never reports success from input dispatch alone.",
+      inputSchema: {
+        intendedAction: z.enum(["move_mouse", "click", "scroll", "press_key", "hotkey", "type_text"]),
+        target: z.string().min(1).max(200),
+        expectedResult: z.string().min(1).max(500),
+        approvedRisk: z.enum(["low", "medium", "high"]),
+        button: z.enum(["left", "right", "middle"]).optional(),
+        dx: z.number().finite().optional(),
+        dy: z.number().finite().optional(),
+        key: z.string().min(1).max(32).optional(),
+        keys: z.array(z.string().min(1).max(32)).min(2).max(6).optional(),
+        text: z.string().max(4096).optional(),
+        focusTarget: z.boolean().optional(),
+        filenamePrefix: z.string().min(1).max(120).optional(),
+      },
+    },
+    async ({ filenamePrefix, ...request }) => {
+      const result = await session.executeAction(request, filenamePrefix);
+      return { content: [{ type: "text", text: JSON.stringify(result) }] };
+    },
+  );
+
+  server.registerTool(
     "click",
     {
       description: "Click PC1 at native video coordinates.",

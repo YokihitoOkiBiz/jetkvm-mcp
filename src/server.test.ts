@@ -35,21 +35,14 @@ describe("MCP transport", () => {
     }
   });
 
-  it("keeps the Hermes allowlist limited to screenshot and conservative lock-state handling", async () => {
+  it("keeps all validated PC1 tools serialized behind the Hermes allowlist", async () => {
     const config = await readFile("examples/hermes/config.yaml", "utf8");
     const includeLine = config.match(/^\s*include:\s*\[([^\]]+)]/m)?.[1] ?? "";
     const includedTools = includeLine.split(",").map(name => name.trim()).filter(Boolean);
 
-    expect(includedTools).toEqual(["take_screenshot", "analyze_screen", "plan_action", "ensure_unlocked"]);
-    expect(includedTools).not.toEqual(expect.arrayContaining([
-      "move_mouse",
-      "click",
-      "double_click",
-      "scroll",
-      "press_key",
-      "hotkey",
-      "type_text",
-      "unlock_pc",
-    ]));
+    expect(includedTools).toEqual([
+      "take_screenshot", "analyze_screen", "plan_action", "execute_action", "move_mouse", "click", "double_click",
+      "scroll", "press_key", "hotkey", "type_text", "unlock_pc", "ensure_unlocked",
+    ]);
   });
 });

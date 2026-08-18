@@ -20,6 +20,28 @@ export interface ActionPlan {
   reason: string;
 }
 
+export interface VerifiedActionRequest extends ActionPlanRequest {
+  approvedRisk: ActionRisk;
+  button?: "left" | "right" | "middle";
+  dx?: number;
+  dy?: number;
+  key?: string;
+  keys?: string[];
+  text?: string;
+  focusTarget?: boolean;
+}
+
+export interface VerifiedActionResult {
+  status: "refused" | "executed_verified" | "executed_unverified";
+  plan: ActionPlan;
+  beforePath: string;
+  afterPath?: string;
+  screenChanged: boolean;
+  beforeVision: ScreenVision;
+  afterVision?: ScreenVision;
+  reason: string;
+}
+
 function riskFor(action: PlannedAction): ActionRisk {
   if (action === "move_mouse") return "low";
   if (action === "click" || action === "scroll") return "medium";

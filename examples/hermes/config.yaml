@@ -17,6 +17,6 @@ mcp_servers:
     idle_timeout_seconds: 0
     supports_parallel_tool_calls: false
     tools:
-      include: [take_screenshot, analyze_screen, plan_action, ensure_unlocked]
+      include: [take_screenshot, analyze_screen, plan_action, execute_action, move_mouse, click, double_click, scroll, press_key, hotkey, type_text, unlock_pc, ensure_unlocked]
       resources: false
       prompts: false

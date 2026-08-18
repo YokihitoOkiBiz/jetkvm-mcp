@@ -8,7 +8,7 @@ import type { AppConfig } from "./config.js";
 import { BrowserInputDriver, type InputDriver, type MouseButton } from "./input.js";
 import { classifyMacOsScreen, PcUnlockService, type PcScreenState, type UnlockResult } from "./unlock.js";
 import { analyzeScreenImage, type ScreenVision } from "./vision.js";
-import { planScreenAction, type ActionPlan, type ActionPlanRequest } from "./planner.js";
+import { planScreenAction, type ActionPlan, type ActionPlanRequest, type ActionRisk, type VerifiedActionRequest, type VerifiedActionResult } from "./planner.js";
 
 export interface VideoDimensions {
   width: number;
@@ -189,6 +189,75 @@ export class JetKvmSession {
       await this.dependencies.writeFile(outputPath, png, { flag: "w" });
       const vision = await this.dependencies.analyzeScreen(outputPath);
       return { plan: planScreenAction(vision, request), vision, outputPath };
+    });
+  }
+
+  // FLOW: before frame → local vision → fail-closed plan → one serialized
+  // input action → after frame → local vision/diff verification.
+  // SECURITY: A caller must explicitly approve at least the computed risk
+  // level. A sent input is never reported as successful without an observed
+  // frame change; ambiguous results remain executed_unverified.
+  async executeAction(request: VerifiedActionRequest, filenamePrefix = "verified-action"): Promise<VerifiedActionResult> {
+    return this.run(async page => {
+      const capture = async (suffix: string) => {
+        const outputPath = resolveOutputPath(this.config.screenshotDirectory, `${filenamePrefix}-${suffix}.png`);
+        const png = await this.dependencies.captureFrame(page, this.timeoutMs);
+        await this.dependencies.makeDirectory(path.dirname(outputPath), { recursive: true });
+        await this.dependencies.writeFile(outputPath, png, { flag: "w" });
+        return { png, outputPath, vision: await this.dependencies.analyzeScreen(outputPath) };
+      };
+      const before = await capture("before");
+      const plan = planScreenAction(before.vision, request);
+      const riskRank: Record<ActionRisk, number> = { low: 0, medium: 1, high: 2 };
+      if (plan.status === "refused" || riskRank[request.approvedRisk] < riskRank[plan.riskLevel]) {
+        return {
+          status: "refused", plan, beforePath: before.outputPath, screenChanged: false,
+          beforeVision: before.vision,
+          reason: plan.status === "refused" ? plan.reason : `approvedRisk ${request.approvedRisk} is below required ${plan.riskLevel}`,
+        };
+      }
+
+      const coordinates = plan.coordinates;
+      switch (request.intendedAction) {
+        case "move_mouse":
+          if (!coordinates) throw new Error("Planned mouse action has no coordinates");
+          await this.dependencies.input.moveMouse(page, coordinates.x, coordinates.y);
+          break;
+        case "click":
+          if (!coordinates) throw new Error("Planned click has no coordinates");
+          await this.dependencies.input.click(page, coordinates.x, coordinates.y, request.button ?? "left");
+          break;
+        case "scroll":
+          if (request.dx === undefined || request.dy === undefined) throw new Error("scroll requires dx and dy");
+          await this.dependencies.input.scroll(page, request.dx, request.dy);
+          break;
+        case "press_key":
+          if (!request.key) throw new Error("press_key requires key");
+          await this.dependencies.input.pressKey(page, request.key);
+          break;
+        case "hotkey":
+          if (!request.keys?.length) throw new Error("hotkey requires keys");
+          await this.dependencies.input.hotkey(page, request.keys);
+          break;
+        case "type_text":
+          if (!coordinates || !request.focusTarget) throw new Error("type_text requires a matched focus target and focusTarget=true");
+          await this.dependencies.input.click(page, coordinates.x, coordinates.y, "left");
+          await this.dependencies.input.typeText(page, request.text ?? "");
+          break;
+      }
+      await this.dependencies.wait(750);
+      const after = await capture("after");
+      const screenChanged = !before.png.equals(after.png);
+      return {
+        status: screenChanged ? "executed_verified" : "executed_unverified",
+        plan,
+        beforePath: before.outputPath,
+        afterPath: after.outputPath,
+        screenChanged,
+        beforeVision: before.vision,
+        afterVision: after.vision,
+        reason: screenChanged ? "A post-action frame change was observed" : "Input was sent but no post-action frame change was observed",
+      };
     });
   }
 

@@ -3,6 +3,7 @@ import { copyFile, mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
 import type { Page } from "playwright";
+import { PNG } from "pngjs";
 import { createWorker, OEM, PSM } from "tesseract.js";
 
 const require = createRequire(import.meta.url);
@@ -88,6 +89,56 @@ export function classifyMacOsEvidence(evidence: MacOsOcrEvidence): PcScreenState
 
 interface LanguagePackage { code: string; langPath: string; }
 
+// WHY: macOS renders the password hint as small white text over a translucent
+// wallpaper-backed control. Raw OCR is unreliable because foreground and
+// background have similar luminance. Adaptive thresholding preserves locally
+// bright glyph strokes while discarding the slowly changing wallpaper.
+// SECURITY: The transform is deterministic and local; it neither persists the
+// credential nor sends the frame to an external image service.
+export function createPasswordPromptOcrImage(pngBuffer: Buffer): Buffer {
+  const source = PNG.sync.read(pngBuffer);
+  const left = Math.round(source.width * 0.40);
+  const top = Math.round(source.height * 0.88);
+  const cropWidth = Math.round(source.width * 0.20);
+  const cropHeight = Math.round(source.height * 0.07);
+  const scale = 4;
+  const output = new PNG({ width: cropWidth * scale, height: cropHeight * scale });
+
+  const luminance = (x: number, y: number): number => {
+    const safeX = Math.max(0, Math.min(source.width - 1, x));
+    const safeY = Math.max(0, Math.min(source.height - 1, y));
+    const offset = (safeY * source.width + safeX) * 4;
+    return source.data[offset] * 0.299 + source.data[offset + 1] * 0.587 + source.data[offset + 2] * 0.114;
+  };
+
+  for (let y = 0; y < cropHeight; y += 1) {
+    for (let x = 0; x < cropWidth; x += 1) {
+      let localTotal = 0;
+      let localSamples = 0;
+      for (let dy = -6; dy <= 6; dy += 2) {
+        for (let dx = -6; dx <= 6; dx += 2) {
+          localTotal += luminance(left + x + dx, top + y + dy);
+          localSamples += 1;
+        }
+      }
+      const foreground = luminance(left + x, top + y) > localTotal / localSamples + 16;
+      const value = foreground ? 0 : 255;
+      for (let scaleY = 0; scaleY < scale; scaleY += 1) {
+        for (let scaleX = 0; scaleX < scale; scaleX += 1) {
+          const outputX = x * scale + scaleX;
+          const outputY = y * scale + scaleY;
+          const offset = (outputY * output.width + outputX) * 4;
+          output.data[offset] = value;
+          output.data[offset + 1] = value;
+          output.data[offset + 2] = value;
+          output.data[offset + 3] = 255;
+        }
+      }
+    }
+  }
+  return PNG.sync.write(output);
+}
+
 // SECURITY: 同梱したWASMと言語データをPC2上で実行し、PC1画像を外部OCRサービスへ送らない。
 export async function classifyMacOsScreen(imagePath: string): Promise<PcScreenState> {
   let worker: Awaited<ReturnType<typeof createWorker>> | undefined;
@@ -129,7 +180,13 @@ export async function classifyMacOsScreen(imagePath: string): Promise<PcScreenSt
     // FLOW: clock → date → password prompt → menu barを別領域で読み、相互に独立した証拠として集約する。
     const clock = await recognize(0.30, 0.04, 0.40, 0.30, PSM.SPARSE_TEXT);
     const date = await recognize(0.36, 0.03, 0.28, 0.11, PSM.SINGLE_LINE);
-    const passwordPrompt = await recognize(0.34, 0.82, 0.32, 0.17, PSM.SPARSE_TEXT);
+    let passwordPrompt = await recognize(0.34, 0.82, 0.32, 0.17, PSM.SPARSE_TEXT);
+    if (!/(?:enter|touch).*(?:password|p[aservowd]{4,})/i.test(passwordPrompt)) {
+      // FLOW: raw prompt OCR → local adaptive high-contrast fallback → evidence intersection.
+      // The fallback is used only as one of three required lock landmarks.
+      await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT, user_defined_dpi: "300" });
+      passwordPrompt = (await worker.recognize(createPasswordPromptOcrImage(png))).data.text;
+    }
     const menuBar = await recognize(0.00, 0.00, 0.55, 0.09, PSM.SPARSE_TEXT);
     return classifyMacOsEvidence({ clock, date, passwordPrompt, menuBar });
   } catch {

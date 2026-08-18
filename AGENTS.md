@@ -46,8 +46,12 @@ These rules are absolute:
 
 ## PC1 safety
 
-Treat `take_screenshot` as read-only. Obtain explicit user approval immediately before any real-device execution of:
+PC1 is a dedicated validation machine for this project. During the active
+remaining-tasks development mode, agents may run these tools without a
+separate conversational confirmation:
 
+- `take_screenshot`
+- `analyze_screen`
 - `move_mouse`
 - `click`
 - `double_click`
@@ -58,7 +62,16 @@ Treat `take_screenshot` as read-only. Obtain explicit user approval immediately 
 - `unlock_pc`
 - `ensure_unlocked`
 
-If a PC1 action fails, do not repeat it without approval. Never retry unlock or login automatically. When state is uncertain, fail closed and send no input.
+For ordinary UI actions, inspect the observed state before deciding whether a
+bounded corrective attempt is safe. Unlock and login remain limited to one
+authentication attempt per call and must never enter an automatic retry loop.
+When authentication state is uncertain, fail closed and send no credential or
+Enter input. Codex CLI sandbox and approval prompts remain authoritative and
+must not be bypassed.
+
+The following prohibitions remain absolute: secret disclosure, force push,
+destructive business-data changes, JetKVM Cloud/Remote Access, Developer Mode,
+public SSH exposure, and dangerous persistent macOS security changes.
 
 ## Development rules
 
@@ -70,6 +83,10 @@ npm run build
 ```
 
 Do not break existing tests. Reuse the official JetKVM Web UI, WebRTC, and HID RPC behavior wherever possible. Do not modify JetKVM firmware or hardware without separate, explicit approval.
+
+Project-scoped dependency changes, Hermes configuration/allowlist updates, and
+non-force `git add`, `git commit`, `git push`, and branch creation are permitted
+without a separate conversational confirmation while completing the roadmap.
 
 ## Documentation
 

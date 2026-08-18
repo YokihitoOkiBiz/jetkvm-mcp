@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { PcUnlockService, classifyMacOsEvidence, classifyMacOsText, type ScreenTextObservation } from "./unlock.js";
+import { PNG } from "pngjs";
+
+import { PcUnlockService, classifyMacOsEvidence, classifyMacOsText, createPasswordPromptOcrImage, type ScreenTextObservation } from "./unlock.js";
 
 const locked: ScreenTextObservation[] = [
   { text: "17:24", x: 0.40, y: 0.08, width: 0.20, height: 0.12 },
@@ -40,6 +42,17 @@ describe("macOS screen classification", () => {
     expect(classifyMacOsEvidence({ clock: "17:24", date: "8月18日", passwordPrompt: "", menuBar: "" })).toBe("unknown");
     expect(classifyMacOsEvidence({ clock: "", date: "", passwordPrompt: "", menuBar: "Slack File Edit View Window" })).toBe("unlocked");
     expect(classifyMacOsEvidence({ clock: "12:19", date: "", passwordPrompt: "", menuBar: "Slack File Edit View" })).toBe("unlocked");
+    expect(classifyMacOsEvidence({ clock: "23:00", date: "© ⑧ 月 ⑱ 日 令 ー", passwordPrompt: "Touch ID or Enter Pasaword", menuBar: "" })).toBe("locked");
+  });
+
+  it("creates a local high-contrast OCR crop without retaining full-frame dimensions", () => {
+    const source = new PNG({ width: 100, height: 100 });
+    source.data.fill(120);
+    for (let index = 3; index < source.data.length; index += 4) source.data[index] = 255;
+    const transformed = PNG.sync.read(createPasswordPromptOcrImage(PNG.sync.write(source)));
+    expect(transformed.width).toBe(80);
+    expect(transformed.height).toBe(28);
+    expect(new Set(Array.from(transformed.data).filter((_, index) => index % 4 !== 3))).toEqual(new Set([255]));
   });
 });
 

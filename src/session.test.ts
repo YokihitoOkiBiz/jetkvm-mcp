@@ -136,6 +136,65 @@ describe("JetKvmSession", () => {
     expect(input.typeText).not.toHaveBeenCalled();
   });
 
+  it("executes a risk-approved plan and verifies a post-action frame change", async () => {
+    const captureFrame = vi.fn()
+      .mockResolvedValueOnce(Buffer.from("before"))
+      .mockResolvedValueOnce(Buffer.from("after"));
+    const analyzeScreen = vi.fn().mockResolvedValue({
+      activeApplication: { name: "Slack", confidence: 0.9 },
+      visibleText: "Slack Search",
+      majorUiRegions: [],
+      clickableCandidates: [{
+        label: "Search",
+        estimatedCoordinates: { x: 900, y: 120 },
+        bounds: { x: 850, y: 100, width: 100, height: 40 },
+        confidence: 0.88,
+      }],
+      dimensions: { width: 1920, height: 1080 },
+      confidence: 0.84,
+    });
+    const { session, input } = setup({ captureFrame, analyzeScreen });
+    await session.start();
+    const result = await session.executeAction({
+      intendedAction: "click",
+      target: "Search",
+      expectedResult: "Search becomes focused",
+      approvedRisk: "medium",
+    }, "test-action");
+
+    expect(result.status).toBe("executed_verified");
+    expect(result.screenChanged).toBe(true);
+    expect(input.click).toHaveBeenCalledWith(expect.anything(), 900, 120, "left");
+    expect(captureFrame).toHaveBeenCalledTimes(2);
+    expect(analyzeScreen).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses execution when approved risk is below the planned risk", async () => {
+    const analyzeScreen = vi.fn().mockResolvedValue({
+      activeApplication: { name: "Slack", confidence: 0.9 },
+      visibleText: "Slack Search",
+      majorUiRegions: [],
+      clickableCandidates: [{
+        label: "Search",
+        estimatedCoordinates: { x: 900, y: 120 },
+        bounds: { x: 850, y: 100, width: 100, height: 40 },
+        confidence: 0.88,
+      }],
+      dimensions: { width: 1920, height: 1080 },
+      confidence: 0.84,
+    });
+    const { session, input } = setup({ analyzeScreen });
+    await session.start();
+    const result = await session.executeAction({
+      intendedAction: "click",
+      target: "Search",
+      expectedResult: "Search becomes focused",
+      approvedRisk: "low",
+    });
+    expect(result.status).toBe("refused");
+    expect(input.click).not.toHaveBeenCalled();
+  });
+
   it("automatically reconnects once when WebRTC is disconnected", async () => {
     const isVideoReady = vi
       .fn()

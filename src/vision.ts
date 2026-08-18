@@ -106,7 +106,11 @@ export function structureScreenVision(words: VisionWord[], width: number, height
     .filter(word => {
       const boxWidth = word.bbox.x1 - word.bbox.x0;
       const boxHeight = word.bbox.y1 - word.bbox.y0;
-      return word.confidence >= 45 && word.text.length <= 80 && boxWidth >= 8 && boxHeight >= 8 && boxHeight <= height * 0.12;
+      // SECURITY: Reject isolated glyphs and low-confidence wallpaper OCR.
+      // A coordinate candidate must resemble a real multi-character UI label.
+      const semanticLabel = /[\p{L}\p{N}].*[\p{L}\p{N}]/u.test(word.text);
+      return word.confidence >= 65 && semanticLabel && word.text.length <= 80
+        && boxWidth >= 8 && boxHeight >= 8 && boxHeight <= height * 0.12;
     })
     .map(word => ({
       label: word.text,
@@ -154,15 +158,25 @@ export async function analyzeScreenImage(imagePath: string): Promise<ScreenVisio
   });
   try {
     await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT, user_defined_dpi: "300" });
-    const result = await worker.recognize(imagePath, {}, { text: true, blocks: true });
-    const blocks = result.data.blocks ?? [];
-    const words = blocks.flatMap(block => block.paragraphs.flatMap(paragraph => paragraph.lines.flatMap(line => line.words)))
-      .map(word => ({ text: word.text, confidence: word.confidence, bbox: word.bbox }));
     const dimensions = await import("node:fs/promises").then(async ({ readFile }) => {
       const png = await readFile(imagePath);
       if (png.length < 24 || png.toString("ascii", 1, 4) !== "PNG") throw new Error("Vision input must be a PNG image");
       return { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
     });
+    const extractWords = (blocks: NonNullable<Awaited<ReturnType<typeof worker.recognize>>["data"]["blocks"]>): VisionWord[] =>
+      blocks.flatMap(block => block.paragraphs.flatMap(paragraph => paragraph.lines.flatMap(line => line.words)))
+        .map(word => ({ text: word.text, confidence: word.confidence, bbox: word.bbox }));
+    const result = await worker.recognize(imagePath, {}, { text: true, blocks: true });
+    const words = extractWords(result.data.blocks ?? []);
+
+    // WHY: Full-frame sparse OCR often misses the small macOS application name.
+    // UPSTREAM: This reads the native macOS menu bar rendered in the official
+    // JetKVM WebRTC frame; it does not query or modify PC1 state out-of-band.
+    await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_LINE, user_defined_dpi: "300" });
+    const menuResult = await worker.recognize(imagePath, {
+      rectangle: { left: 0, top: 0, width: Math.round(dimensions.width * 0.40), height: Math.round(dimensions.height * 0.05) },
+    }, { blocks: true });
+    words.push(...extractWords(menuResult.data.blocks ?? []));
     return structureScreenVision(words, dimensions.width, dimensions.height);
   } finally {
     await worker.terminate();
