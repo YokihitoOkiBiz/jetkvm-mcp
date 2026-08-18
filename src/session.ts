@@ -7,6 +7,8 @@ import { captureVideoFrame, resolveOutputPath, savePageDebug } from "./capture.j
 import type { AppConfig } from "./config.js";
 import { BrowserInputDriver, type InputDriver, type MouseButton } from "./input.js";
 import { classifyMacOsScreen, PcUnlockService, type PcScreenState, type UnlockResult } from "./unlock.js";
+import { analyzeScreenImage, type ScreenVision } from "./vision.js";
+import { planScreenAction, type ActionPlan, type ActionPlanRequest } from "./planner.js";
 
 export interface VideoDimensions {
   width: number;
@@ -23,6 +25,7 @@ export interface SessionDependencies {
   waitForVideoReady: (page: Page, timeoutMs: number) => Promise<VideoDimensions>;
   input: InputDriver;
   classifyScreen: (imagePath: string) => Promise<PcScreenState>;
+  analyzeScreen: (imagePath: string) => Promise<ScreenVision>;
   wait: (ms: number) => Promise<void>;
 }
 
@@ -76,6 +79,7 @@ const defaultDependencies: SessionDependencies = {
   waitForVideoReady: defaultWaitForVideoReady,
   input: new BrowserInputDriver(),
   classifyScreen: classifyMacOsScreen,
+  analyzeScreen: analyzeScreenImage,
   wait: ms => new Promise(resolve => setTimeout(resolve, ms)),
 };
 
@@ -161,6 +165,30 @@ export class JetKvmSession {
       await this.dependencies.makeDirectory(path.dirname(outputPath), { recursive: true });
       await this.dependencies.writeFile(outputPath, png, { flag: "w" });
       return { png, outputPath };
+    });
+  }
+
+  // FLOW: Capture one WebRTC frame, save it inside screenshots/, then perform local OCR and UI structuring.
+  // SECURITY: This is read-only and does not invoke any InputDriver method.
+  async analyzeScreen(filename = "vision-current.png"): Promise<{ vision: ScreenVision; outputPath: string }> {
+    return this.run(async page => {
+      const outputPath = resolveOutputPath(this.config.screenshotDirectory, filename);
+      const png = await this.dependencies.captureFrame(page, this.timeoutMs);
+      await this.dependencies.makeDirectory(path.dirname(outputPath), { recursive: true });
+      await this.dependencies.writeFile(outputPath, png, { flag: "w" });
+      return { vision: await this.dependencies.analyzeScreen(outputPath), outputPath };
+    });
+  }
+
+  // FLOW: Capture → local vision → fail-closed plan. No InputDriver method is reachable from this path.
+  async planAction(request: ActionPlanRequest, filename = "vision-plan.png"): Promise<{ plan: ActionPlan; vision: ScreenVision; outputPath: string }> {
+    return this.run(async page => {
+      const outputPath = resolveOutputPath(this.config.screenshotDirectory, filename);
+      const png = await this.dependencies.captureFrame(page, this.timeoutMs);
+      await this.dependencies.makeDirectory(path.dirname(outputPath), { recursive: true });
+      await this.dependencies.writeFile(outputPath, png, { flag: "w" });
+      const vision = await this.dependencies.analyzeScreen(outputPath);
+      return { plan: planScreenAction(vision, request), vision, outputPath };
     });
   }
 

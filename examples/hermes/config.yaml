@@ -1,0 +1,22 @@
+# Merge this block into ~/.hermes/config.yaml.
+# Replace /absolute/path/to/jetkvm-mcp with this repository's absolute path.
+# Keep actual passwords in the shell environment; do not write them here.
+mcp_servers:
+  jetkvm:
+    command: "node"
+    args: ["/absolute/path/to/jetkvm-mcp/dist/server.js"]
+    env:
+      JETKVM_URL: "${JETKVM_URL}"
+      JETKVM_PASSWORD: "${JETKVM_PASSWORD}"
+      JETKVM_SCREENSHOT_DIR: "/absolute/path/to/jetkvm-mcp/screenshots"
+      JETKVM_PC_PASSWORD: "${JETKVM_PC_PASSWORD}"
+    enabled: true
+    trust: untrusted
+    timeout: 120
+    connect_timeout: 60
+    idle_timeout_seconds: 0
+    supports_parallel_tool_calls: false
+    tools:
+      include: [take_screenshot, analyze_screen, plan_action, ensure_unlocked]
+      resources: false
+      prompts: false

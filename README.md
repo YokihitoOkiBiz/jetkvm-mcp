@@ -152,6 +152,77 @@ npm run screenshot -- current-screen.png
 
 スクリーンショットの書込み先は、サーバープロセスのカレントディレクトリ直下にある `screenshots/` のみに制限されます。`JETKVM_SCREENSHOT_DIR`を指定する場合も、正規化後にこの場所と一致する必要があります。`../`や絶対パスなど、このディレクトリ外を指すファイル名は拒否します。
 
+## Hermes Integration
+
+2026-08-18時点のHermes Agent公式ドキュメントでは、stdio MCP Serverを `~/.hermes/config.yaml` の `mcp_servers` に登録します。HermesはMCP subprocessへshell環境をすべて継承しないため、必要な環境変数を `env` で明示する必要があります。
+
+公式資料:
+
+- https://hermes-agent.nousresearch.com/docs/user-guide/features/mcp
+- https://hermes-agent.nousresearch.com/docs/reference/mcp-config-reference
+
+まずJetKVM MCPをbuildし、Hermesを起動するshellへ資格情報を設定します。
+
+```sh
+cd /absolute/path/to/jetkvm-mcp
+npm install
+npx playwright install chromium
+npm run build
+
+export JETKVM_URL=http://jetkvm.local
+export JETKVM_PASSWORD='your-local-password'
+export JETKVM_SCREENSHOT_DIR=/absolute/path/to/jetkvm-mcp/screenshots
+export JETKVM_PC_PASSWORD='your-pc1-macos-password'
+```
+
+次の設定を `~/.hermes/config.yaml` の既存内容へmergeします。同じ内容を [`examples/hermes/config.yaml`](examples/hermes/config.yaml) にも収録しています。`command`を実行する際のカレントディレクトリがプロジェクトrootになるよう、Hermes自体もこのディレクトリから起動してください。
+
+```yaml
+mcp_servers:
+  jetkvm:
+    command: "node"
+    args: ["/absolute/path/to/jetkvm-mcp/dist/server.js"]
+    env:
+      JETKVM_URL: "${JETKVM_URL}"
+      JETKVM_PASSWORD: "${JETKVM_PASSWORD}"
+      JETKVM_SCREENSHOT_DIR: "/absolute/path/to/jetkvm-mcp/screenshots"
+      JETKVM_PC_PASSWORD: "${JETKVM_PC_PASSWORD}"
+    enabled: true
+    trust: untrusted
+    timeout: 120
+    connect_timeout: 60
+    idle_timeout_seconds: 0
+    supports_parallel_tool_calls: false
+    tools:
+      include: [take_screenshot, analyze_screen, plan_action, ensure_unlocked]
+      resources: false
+      prompts: false
+```
+
+`tools.include` はHermesが登録するToolのallowlistです。この設定でHermesに見えるToolは次の4つだけです。
+
+`trust: untrusted` はwrite-capableと判定されたToolにHermesの承認を要求するfail-closed設定です。`idle_timeout_seconds: 0` はHermesによるstdio subprocessのidle再起動を無効化し、JetKVM WebRTC sessionを1つだけ常駐させます。
+
+| JetKVM MCP Tool | Hermesでの登録名 | 今回の確認範囲 |
+|---|---|---|
+| `take_screenshot` | `mcp__jetkvm__take_screenshot` | 登録・呼出し可能であることを確認対象とする |
+| `analyze_screen` | `mcp__jetkvm__analyze_screen` | ローカルOCRで画面状態と操作候補を構造化。PC1入力なし |
+| `plan_action` | `mcp__jetkvm__plan_action` | 最新画面から対象座標・期待結果・riskを生成。PC1入力なし |
+| `ensure_unlocked` | `mcp__jetkvm__ensure_unlocked` | 登録のみ。明示的な許可なしに実行しない |
+
+`move_mouse`、`click`、`double_click`、`scroll`、`press_key`、`hotkey`、`type_text`、`unlock_pc` はserver自体には実装されていますが、このHermes設定では登録されません。`supports_parallel_tool_calls: false` により、共有WebRTC sessionを使うToolがHermesから並行実行されることも防ぎます。
+
+実パスへ置換後、プロジェクトrootからHermesを起動します。
+
+```sh
+cd /absolute/path/to/jetkvm-mcp
+hermes chat
+```
+
+Hermes起動中に設定を変更した場合は、Hermes内で `/reload-mcp` を実行します。通常ブラウザで同じJetKVM KVM画面を開いているとWebRTC sessionが競合する可能性があるため、Hermes起動前に閉じてください。
+
+資格情報の実値を `config.yaml` や本Repositoryへ保存しないでください。上記の `${VAR}` はHermes公式がサポートする環境変数参照です。特に `ensure_unlocked` はパスワードをPC1へ送る可能性があるため、Tool登録とTool実行を別の判断として扱ってください。
+
 ## PC1ロック解除の安全仕様
 
 ロック状態はPC1映像をPC2上のTesseract.js（WASM、英語・日本語データ同梱）で領域別OCRし、`locked` / `unlocked` / `unknown` の三値で判定します。画像やOCR結果を外部サービスへ送信しません。

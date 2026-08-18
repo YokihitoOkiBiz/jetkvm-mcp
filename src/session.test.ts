@@ -58,6 +58,14 @@ function setup(overrides: Partial<SessionDependencies> = {}) {
     waitForVideoReady: vi.fn().mockResolvedValue({ width: 1920, height: 1080 }),
     input,
     classifyScreen: vi.fn().mockResolvedValue("unknown"),
+    analyzeScreen: vi.fn().mockResolvedValue({
+      activeApplication: { name: "Slack", confidence: 0.9 },
+      visibleText: "Slack",
+      majorUiRegions: [],
+      clickableCandidates: [],
+      dimensions: { width: 1920, height: 1080 },
+      confidence: 0.9,
+    }),
     wait: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   };
@@ -100,6 +108,32 @@ describe("JetKvmSession", () => {
     expect(input.pressKey).toHaveBeenCalledWith(expect.anything(), "Enter");
     expect(input.hotkey).toHaveBeenCalledWith(expect.anything(), ["META", "L"]);
     expect(input.typeText).toHaveBeenCalledWith(expect.anything(), "Hello 123");
+  });
+
+  it("captures and analyzes a screen without invoking the input driver", async () => {
+    const { session, dependencies, input } = setup();
+    await session.start();
+    const result = await session.analyzeScreen("vision.png");
+
+    expect(dependencies.captureFrame).toHaveBeenCalledOnce();
+    expect(dependencies.analyzeScreen).toHaveBeenCalledWith(path.resolve("screenshots/vision.png"));
+    expect(result.vision.activeApplication.name).toBe("Slack");
+    expect(input.moveMouse).not.toHaveBeenCalled();
+    expect(input.click).not.toHaveBeenCalled();
+  });
+
+  it("creates a fail-closed action plan without invoking the input driver", async () => {
+    const { session, input } = setup();
+    await session.start();
+    const result = await session.planAction({
+      intendedAction: "click",
+      target: "Search",
+      expectedResult: "Search becomes focused",
+    });
+
+    expect(result.plan.status).toBe("refused");
+    expect(input.click).not.toHaveBeenCalled();
+    expect(input.typeText).not.toHaveBeenCalled();
   });
 
   it("automatically reconnects once when WebRTC is disconnected", async () => {

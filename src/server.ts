@@ -15,6 +15,12 @@ export function createServer(session: JetKvmSession): McpServer {
     {
       title: "Take JetKVM screenshot",
       description: "Capture the current native-resolution PC1 video frame from the persistent JetKVM WebRTC session.",
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       inputSchema: {
         filename: z.string().optional().describe("PNG filename inside JETKVM_SCREENSHOT_DIR"),
       },
@@ -28,6 +34,51 @@ export function createServer(session: JetKvmSession): McpServer {
           { type: "image" as const, data: png.toString("base64"), mimeType: "image/png" },
         ],
       };
+    },
+  );
+
+  server.registerTool(
+    "analyze_screen",
+    {
+      title: "Analyze PC1 screen",
+      description: "Capture one PC1 frame and use local OCR to return the active application, visible text, major UI regions, and click candidates without sending input.",
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+      inputSchema: {
+        filename: z.string().optional().describe("PNG filename inside JETKVM_SCREENSHOT_DIR"),
+      },
+    },
+    async ({ filename }) => {
+      const result = await session.analyzeScreen(filename);
+      return { content: [{ type: "text", text: JSON.stringify(result) }] };
+    },
+  );
+
+  server.registerTool(
+    "plan_action",
+    {
+      title: "Plan a safe PC1 action",
+      description: "Capture and analyze the latest PC1 frame, then generate a fail-closed action plan. This tool does not execute input.",
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+      inputSchema: {
+        intendedAction: z.enum(["move_mouse", "click", "scroll", "press_key", "hotkey", "type_text"]),
+        target: z.string().min(1).max(200),
+        expectedResult: z.string().min(1).max(500),
+        filename: z.string().optional(),
+      },
+    },
+    async ({ intendedAction, target, expectedResult, filename }) => {
+      const result = await session.planAction({ intendedAction, target, expectedResult }, filename);
+      return { content: [{ type: "text", text: JSON.stringify(result) }] };
     },
   );
 
